@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  Max,
   IsIn,
   IsInt,
   IsObject,
@@ -30,6 +31,7 @@ export class MetricsSyncOperationDto {
 
   @IsInt()
   @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
   baseRevision!: number;
 
   @IsOptional()

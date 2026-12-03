@@ -18,6 +18,7 @@ export interface SyncRecord {
   changeSequence: number;
   deletedAt: Date | null;
   mode?: string;
+  archivedAt?: Date | null;
   metricId?: string;
   status?: string;
   valueScaled?: number;
@@ -61,7 +62,7 @@ export class MetricsRepository {
   }
 
   findMetric(ownerUserId: Types.ObjectId, id: string, session: ClientSession) {
-    return this.metrics.findOne({ ownerUserId, id, deletedAt: null }).session(session).exec();
+    return this.metrics.findOne({ ownerUserId, id, deletedAt: null, archivedAt: null }).session(session).exec();
   }
 
   findPeriod(ownerUserId: Types.ObjectId, id: string, session: ClientSession) {

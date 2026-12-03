@@ -161,7 +161,12 @@ export class MetricsSyncService {
       } catch (error) {
         const previous = await this.repository.findOperation(ownerUserId, operation.operationId);
         if (previous) {
-          results.push({ ...(previous.outcome as unknown as SyncResult), status: 'duplicate' });
+          const outcome = previous.outcome as unknown as SyncResult;
+          results.push(
+            outcome.status === 'accepted'
+              ? { ...outcome, status: 'duplicate' }
+              : outcome,
+          );
           continue;
         }
         if (this.isDuplicateKey(error)) {
@@ -174,8 +179,11 @@ export class MetricsSyncService {
             operationId: operation.operationId,
             entityType: operation.entityType,
             entityId: operation.entityId,
-            status: 'conflict',
+            status: current ? 'conflict' : 'rejected',
             current: recordObject(current),
+            ...(!current && operation.entityType === 'period'
+              ? { message: 'Metric already has an active period. Close the current period before creating another one.' }
+              : {}),
           });
           continue;
         }
@@ -292,7 +300,13 @@ export class MetricsSyncService {
       throw new NotFoundException('Deleted records cannot be restored; create a new record');
     }
     const payload = normalizeMetricsPayload(operation.entityType, operation.entityId, operation.payload);
-    await this.assertRelations(ownerUserId, operation.entityType, payload, session);
+    await this.assertRelations(
+      ownerUserId,
+      operation.entityType,
+      payload,
+      session,
+      Boolean(current && !current.deletedAt),
+    );
     const sequence = (await this.repository.nextSequence(ownerUserId, session))!.sequence;
     const now = new Date();
     const saved = await this.repository.upsertEntity(
@@ -325,6 +339,7 @@ export class MetricsSyncService {
     entityType: SyncEntityType,
     payload: Record<string, unknown>,
     session: ClientSession,
+    isExistingEntity: boolean,
   ) {
     if (entityType === 'period') {
       const metric = await this.repository.findMetric(ownerUserId, String(payload.metricId), session);
@@ -348,7 +363,7 @@ export class MetricsSyncService {
       throw new NotFoundException('Parent metric or period does not exist');
     }
 
-    if (period.status === 'closed' && payload.kind !== 'closing') {
+    if (period.status === 'closed' && payload.kind !== 'closing' && !isExistingEntity) {
       throw new BadRequestException('Only a closing entry can belong to a closed period');
     }
     if (metric.mode === 'event') {

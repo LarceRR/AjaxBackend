@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { describe, expect, it } from 'vitest';
-import { normalizeMetricsPayload } from './metrics-sync.service.js';
+import { describe, expect, it, vi } from 'vitest';
+import { MetricsSyncService, normalizeMetricsPayload } from './metrics-sync.service.js';
+import type { MetricsRepository } from './metrics.repository.js';
 
 const metric = {
   id: 'metric-01',
@@ -54,5 +55,98 @@ describe('normalizeMetricsPayload', () => {
       ...metric,
       createdAt: 'not-a-date',
     })).toThrow(BadRequestException);
+  });
+});
+
+
+describe('MetricsSyncService idempotency', () => {
+  const operation = {
+    operationId: 'operation-0001',
+    entityType: 'metric' as const,
+    entityId: 'metric-01',
+    action: 'upsert' as const,
+    baseRevision: 0,
+    payload: metric,
+  };
+
+  it('replays a stored conflict as a conflict, not as a successful duplicate', async () => {
+    const repository = {
+      sessionConnection: {
+        transaction: async (callback: (session: object) => unknown) => callback({}),
+      },
+      findOperation: vi.fn().mockResolvedValue({
+        outcome: {
+          operationId: operation.operationId,
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          status: 'conflict',
+          current: { id: operation.entityId, revision: 1 },
+        },
+      }),
+    } as unknown as MetricsRepository;
+
+    const service = new MetricsSyncService(repository);
+    const response = await service.push('507f1f77bcf86cd799439011', [operation]);
+
+    expect(response.results[0]).toMatchObject({
+      operationId: operation.operationId,
+      status: 'conflict',
+      current: { revision: 1 },
+    });
+  });
+
+  it('marks a previously accepted operation as duplicate on replay', async () => {
+    const repository = {
+      sessionConnection: {
+        transaction: async (callback: (session: object) => unknown) => callback({}),
+      },
+      findOperation: vi.fn().mockResolvedValue({
+        outcome: {
+          operationId: operation.operationId,
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          status: 'accepted',
+          revision: 1,
+          changeSequence: 4,
+        },
+      }),
+    } as unknown as MetricsRepository;
+
+    const service = new MetricsSyncService(repository);
+    const response = await service.push('507f1f77bcf86cd799439011', [operation]);
+
+    expect(response.results[0]).toMatchObject({
+      operationId: operation.operationId,
+      status: 'duplicate',
+      revision: 1,
+      changeSequence: 4,
+    });
+  });
+
+  it('preserves a stored conflict after a concurrent duplicate-key retry', async () => {
+    const duplicateKey = Object.assign(new Error('duplicate key'), { code: 11000 });
+    const repository = {
+      sessionConnection: {
+        transaction: async () => { throw duplicateKey; },
+      },
+      findOperation: vi.fn().mockResolvedValue({
+        outcome: {
+          operationId: operation.operationId,
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          status: 'conflict',
+          current: { id: operation.entityId, revision: 2 },
+        },
+      }),
+    } as unknown as MetricsRepository;
+
+    const service = new MetricsSyncService(repository);
+    const response = await service.push('507f1f77bcf86cd799439011', [operation]);
+
+    expect(response.results[0]).toMatchObject({
+      operationId: operation.operationId,
+      status: 'conflict',
+      current: { revision: 2 },
+    });
   });
 });

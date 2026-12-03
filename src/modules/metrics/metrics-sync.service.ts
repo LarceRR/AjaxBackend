@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
@@ -29,6 +30,30 @@ function recordObject(document: SyncRecord | Record<string, unknown> | null): Re
   delete value.ownerUserId;
   delete value.__v;
   return value;
+}
+
+function stableSerialize(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) {
+    return '[' + value.map(stableSerialize).join(',') + ']';
+  }
+  const record = value as Record<string, unknown>;
+  return '{' + Object.keys(record).sort().map((key) =>
+    JSON.stringify(key) + ':' + stableSerialize(record[key]),
+  ).join(',') + '}';
+}
+
+export function metricsOperationHash(operation: MetricsSyncOperationDto): string {
+  const request = {
+    entityType: operation.entityType,
+    entityId: operation.entityId,
+    action: operation.action,
+    baseRevision: operation.baseRevision,
+    payload: operation.action === 'upsert' ? operation.payload ?? null : null,
+  };
+  return createHash('sha256').update(stableSerialize(request)).digest('hex');
 }
 
 function objectPayload(value: unknown): Record<string, unknown> {
@@ -161,12 +186,7 @@ export class MetricsSyncService {
       } catch (error) {
         const previous = await this.repository.findOperation(ownerUserId, operation.operationId);
         if (previous) {
-          const outcome = previous.outcome as unknown as SyncResult;
-          results.push(
-            outcome.status === 'accepted'
-              ? { ...outcome, status: 'duplicate' }
-              : outcome,
-          );
+          results.push(this.replayResult(previous, operation));
           continue;
         }
         if (this.isDuplicateKey(error)) {
@@ -219,12 +239,7 @@ export class MetricsSyncService {
     session: ClientSession,
   ): Promise<SyncResult> {
     const previous = await this.repository.findOperation(ownerUserId, operation.operationId, session);
-    if (previous) {
-      const outcome = previous.outcome as unknown as SyncResult;
-      return outcome.status === 'accepted'
-        ? { ...outcome, status: 'duplicate' }
-        : outcome;
-    }
+    if (previous) return this.replayResult(previous, operation);
 
     const current = await this.repository.findEntity(
       operation.entityType,
@@ -241,7 +256,7 @@ export class MetricsSyncService {
         status: 'conflict',
         current: recordObject(current),
       };
-      await this.repository.storeOperation(ownerUserId, operation, conflict, session);
+      await this.repository.storeOperation(ownerUserId, { ...operation, requestHash: metricsOperationHash(operation) }, conflict, session);
       return conflict;
     }
 
@@ -255,7 +270,7 @@ export class MetricsSyncService {
           revision: 0,
           changeSequence: 0,
         };
-        await this.repository.storeOperation(ownerUserId, operation, accepted, session);
+        await this.repository.storeOperation(ownerUserId, { ...operation, requestHash: metricsOperationHash(operation) }, accepted, session);
         return accepted;
       }
       if (current.deletedAt) {
@@ -267,7 +282,7 @@ export class MetricsSyncService {
           revision: current.revision,
           changeSequence: current.changeSequence,
         };
-        await this.repository.storeOperation(ownerUserId, operation, accepted, session);
+        await this.repository.storeOperation(ownerUserId, { ...operation, requestHash: metricsOperationHash(operation) }, accepted, session);
         return accepted;
       }
       const sequence = (await this.repository.nextSequence(ownerUserId, session))!.sequence;
@@ -292,7 +307,7 @@ export class MetricsSyncService {
         revision: current.revision + 1,
         changeSequence: sequence,
       };
-      await this.repository.storeOperation(ownerUserId, operation, accepted, session);
+      await this.repository.storeOperation(ownerUserId, { ...operation, requestHash: metricsOperationHash(operation) }, accepted, session);
       return accepted;
     }
 
@@ -330,7 +345,7 @@ export class MetricsSyncService {
       revision: currentRevision + 1,
       changeSequence: sequence,
     };
-    await this.repository.storeOperation(ownerUserId, operation, accepted, session);
+    await this.repository.storeOperation(ownerUserId, { ...operation, requestHash: metricsOperationHash(operation) }, accepted, session);
     return accepted;
   }
 
@@ -421,6 +436,34 @@ export class MetricsSyncService {
         throw new BadRequestException('A counter value cannot exceed the following value');
       }
     }
+  }
+
+  private replayResult(
+    previous: {
+      entityType: string;
+      entityId: string;
+      requestHash: string;
+      outcome: Record<string, unknown>;
+    },
+    operation: MetricsSyncOperationDto,
+  ): SyncResult {
+    if (
+      previous.entityType !== operation.entityType ||
+      previous.entityId !== operation.entityId ||
+      previous.requestHash !== metricsOperationHash(operation)
+    ) {
+      return {
+        operationId: operation.operationId,
+        entityType: operation.entityType,
+        entityId: operation.entityId,
+        status: 'rejected',
+        message: 'operationId has already been used for a different request',
+      };
+    }
+    const outcome = previous.outcome as unknown as SyncResult;
+    return outcome.status === 'accepted'
+      ? { ...outcome, status: 'duplicate' }
+      : outcome;
   }
 
   private ownerId(userId: string): Types.ObjectId {

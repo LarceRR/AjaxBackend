@@ -201,6 +201,9 @@ export class MetricsRepository {
       operationId: string;
       entityType: SyncEntityType;
       entityId: string;
+      action: 'upsert' | 'delete';
+      baseRevision: number;
+      requestHash: string;
     },
     outcome: Record<string, unknown>,
     session: ClientSession,
@@ -210,6 +213,9 @@ export class MetricsRepository {
       operationId: operation.operationId,
       entityType: operation.entityType,
       entityId: operation.entityId,
+      action: operation.action,
+      baseRevision: operation.baseRevision,
+      requestHash: operation.requestHash,
       outcome,
       expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
     }], { session });

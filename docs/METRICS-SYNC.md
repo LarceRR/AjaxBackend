@@ -10,7 +10,7 @@ The server stores metrics, periods, and entries in separate MongoDB collections.
 
 SQLite remains the source read by the UI. A local mutation is committed to SQLite before synchronization is attempted. The mobile outbox records the matching operation in the same SQLite transaction. It contains a stable operation ID, entity type and ID, action, expected server revision, and a complete entity snapshot for upserts.
 
-Operations are delivered in local creation order. The server stores operation outcomes under a unique owner and operation ID, so a lost response can be retried without applying a mutation twice. Accepted and conflicting operations are idempotently recorded. Resolving a conflict creates a new operation ID with a rebased revision.
+Operations are delivered in local creation order. The server stores operation outcomes under a unique owner and operation ID. It also stores a SHA-256 request fingerprint over entity type, entity ID, action, base revision, and canonical payload. Reusing an operation ID with different content is rejected; an identical retry replays the original outcome. A lost response can therefore be retried without applying a mutation twice. Accepted and conflicting operations are idempotently recorded. Resolving a conflict creates a new operation ID with a rebased revision.
 
 ## Optimistic concurrency
 

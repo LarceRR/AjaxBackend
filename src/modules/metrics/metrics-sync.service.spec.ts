@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
-import { MetricsSyncService, normalizeMetricsPayload } from './metrics-sync.service.js';
+import { MetricsSyncService, metricsOperationHash, normalizeMetricsPayload } from './metrics-sync.service.js';
 import type { MetricsRepository } from './metrics.repository.js';
 
 const metric = {
@@ -80,6 +80,9 @@ describe('MetricsSyncService idempotency', () => {
           entityType: operation.entityType,
           entityId: operation.entityId,
           status: 'conflict',
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          requestHash: metricsOperationHash(operation),
           current: { id: operation.entityId, revision: 1 },
         },
       }),
@@ -106,6 +109,9 @@ describe('MetricsSyncService idempotency', () => {
           entityType: operation.entityType,
           entityId: operation.entityId,
           status: 'accepted',
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          requestHash: metricsOperationHash(operation),
           revision: 1,
           changeSequence: 4,
         },
@@ -135,6 +141,9 @@ describe('MetricsSyncService idempotency', () => {
           entityType: operation.entityType,
           entityId: operation.entityId,
           status: 'conflict',
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          requestHash: metricsOperationHash(operation),
           current: { id: operation.entityId, revision: 2 },
         },
       }),
@@ -149,4 +158,38 @@ describe('MetricsSyncService idempotency', () => {
       current: { revision: 2 },
     });
   });
+  it('rejects reusing an idempotency key with a different payload', async () => {
+    const differentOperation = {
+      ...operation,
+      payload: { ...metric, name: 'Different payload' },
+    };
+    const repository = {
+      sessionConnection: {
+        transaction: async (callback: (session: object) => unknown) => callback({}),
+      },
+      findOperation: vi.fn().mockResolvedValue({
+        entityType: operation.entityType,
+        entityId: operation.entityId,
+        requestHash: metricsOperationHash(differentOperation),
+        outcome: {
+          operationId: operation.operationId,
+          entityType: operation.entityType,
+          entityId: operation.entityId,
+          status: 'accepted',
+          revision: 1,
+          changeSequence: 4,
+        },
+      }),
+    } as unknown as MetricsRepository;
+
+    const service = new MetricsSyncService(repository);
+    const response = await service.push('507f1f77bcf86cd799439011', [operation]);
+
+    expect(response.results[0]).toMatchObject({
+      operationId: operation.operationId,
+      status: 'rejected',
+      message: 'operationId has already been used for a different request',
+    });
+  });
+
 });

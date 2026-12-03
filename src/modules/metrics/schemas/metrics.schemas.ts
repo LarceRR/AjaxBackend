@@ -79,6 +79,9 @@ export class MetricsSyncOperation {
   @Prop({ required: true, trim: true, maxlength: 80 }) operationId!: string;
   @Prop({ required: true, enum: ['metric', 'period', 'entry'] }) entityType!: string;
   @Prop({ required: true, trim: true, maxlength: 80 }) entityId!: string;
+  @Prop({ required: true, enum: ['upsert', 'delete'] }) action!: string;
+  @Prop({ required: true, min: 0 }) baseRevision!: number;
+  @Prop({ required: true, match: /^[a-f0-9]{64}$/ }) requestHash!: string;
   @Prop({ required: true, type: Object }) outcome!: Record<string, unknown>;
   @Prop({ required: true, type: Date }) expiresAt!: Date;
   createdAt!: Date;

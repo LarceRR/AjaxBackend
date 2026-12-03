@@ -211,7 +211,12 @@ export class MetricsSyncService {
     session: ClientSession,
   ): Promise<SyncResult> {
     const previous = await this.repository.findOperation(ownerUserId, operation.operationId, session);
-    if (previous) return { ...(previous.outcome as unknown as SyncResult), status: 'duplicate' };
+    if (previous) {
+      const outcome = previous.outcome as unknown as SyncResult;
+      return outcome.status === 'accepted'
+        ? { ...outcome, status: 'duplicate' }
+        : outcome;
+    }
 
     const current = await this.repository.findEntity(
       operation.entityType,

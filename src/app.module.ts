@@ -8,6 +8,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { RbacModule } from './modules/rbac/rbac.module.js';
+import { MetricsModule } from './modules/metrics/metrics.module.js';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { RbacModule } from './modules/rbac/rbac.module.js';
     UsersModule,
     AuthModule,
     RbacModule,
+    MetricsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

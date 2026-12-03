@@ -41,6 +41,6 @@ import {
   ],
   controllers: [AuthController],
   providers: [AuthService, AuthRateLimitService, JwtAuthGuard],
-  exports: [AuthService],
+  exports: [AuthService, JwtAuthGuard],
 })
 export class AuthModule {}

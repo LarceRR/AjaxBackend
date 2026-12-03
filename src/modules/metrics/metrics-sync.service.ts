@@ -208,11 +208,17 @@ export class MetricsSyncService {
           continue;
         }
         if (error instanceof BadRequestException || error instanceof NotFoundException) {
+          const current = await this.repository.findEntity(
+            operation.entityType,
+            ownerUserId,
+            operation.entityId,
+          );
           results.push({
             operationId: operation.operationId,
             entityType: operation.entityType,
             entityId: operation.entityId,
             status: 'rejected',
+            current: recordObject(current),
             message: error.message,
           });
           continue;
